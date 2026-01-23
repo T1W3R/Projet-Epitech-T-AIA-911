@@ -17,7 +17,7 @@ Ce projet génère un dataset pour entraîner un modèle NER (Named Entity Recog
 
 ```bash
 pip install -r requirements.txt
-```
+``` 
 
 ## Utilisation
 
