@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+transformers
+torch
+pymongo
+scikit-learn
+sentencepiece
+protobuf
+tiktoken
+networkx
