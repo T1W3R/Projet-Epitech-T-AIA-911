@@ -43,7 +43,7 @@ class DatasetGenerator:
         self.tokenizer = None
         if use_camembert_tokenizer and TRANSFORMERS_AVAILABLE:
             try:
-                self.tokenizer = AutoTokenizer.from_pretrained("dbmdz/camembert-base")
+                self.tokenizer = AutoTokenizer.from_pretrained("camembert-base")
                 print("Tokenizer CamemBERT chargé avec succès.")
             except Exception as e:
                 print(f"Impossible de charger le tokenizer CamemBERT: {e}")

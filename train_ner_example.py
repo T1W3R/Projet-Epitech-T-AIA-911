@@ -121,7 +121,7 @@ def main():
     
     # Charger le tokenizer et le modèle CamemBERT
     print("\nChargement de CamemBERT...")
-    model_name = "dbmdz/camembert-base"
+    model_name = "camembert-base"
     tokenizer = AutoTokenizer.from_pretrained(model_name)
     
     model = AutoModelForTokenClassification.from_pretrained(
@@ -153,7 +153,7 @@ def main():
         per_device_eval_batch_size=16,
         num_train_epochs=3,
         weight_decay=0.01,
-        evaluation_strategy="epoch",
+        eval_strategy="epoch",
         save_strategy="epoch",
         load_best_model_at_end=True,
         push_to_hub=False,
