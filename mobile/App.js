@@ -139,7 +139,7 @@ export default function App() {
 
   return (
     <View style={styles.container}>
-      <StatusBar style="#0c131f" />
+      <StatusBar style="light" backgroundColor="#0c131f" />
       <View style={styles.header}>
         <Image source={require("./assets/sncf.png")} style={styles.logo} />
       </View>
@@ -166,8 +166,9 @@ export default function App() {
       )}
 
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        keyboardVerticalOffset={Platform.OS === "ios" ? 90 : 0}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        keyboardVerticalOffset={Platform.OS === "ios" ? 0 : 0}
+        style={styles.keyboardAvoid}
       >
         <View style={styles.inputRow}>
           <TextInput
@@ -261,6 +262,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   logo: {
+    paddingTop: 20,
     width: 100,
     resizeMode: "contain",
   },
@@ -286,5 +288,8 @@ const styles = StyleSheet.create({
   headerTitleContainer: {
     justifyContent: "flex-end",
     alignItems: "flex-end",
+  },
+  keyboardAvoid: {
+    backgroundColor: "#FFF",
   },
 });
