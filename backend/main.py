@@ -1,6 +1,7 @@
 from fastapi import FastAPI, Query
 from pydantic import BaseModel
 from typing import Optional, List
+import random
 from backend.nlp.parser import (
     parse_trip,
     parse_trip_ai,
@@ -188,9 +189,15 @@ def api_find_path_natural(request: NaturalPathRequest):
     arrival = trip.get("arrival")
 
     if not departure or not arrival:
+        errors = [
+            "Je ne peux vous aider dans cette demande. Cette phrase ne m'aide pas à identifier votre trajet.",
+            "Cette formulation ne me permet pas de trouver votre trajet. Pouvez-vous préciser départ et arrivée ?",
+            "Je n'ai pas saisi votre demande. Pouvez-vous reformuler en indiquant gare de départ et d'arrivée ?",
+            "Votre message ne me permet pas d'identifier votre destination. Indiquez-moi votre gare de départ et d'arrivée.",
+        ]
         return {
             "success": False,
-            "error": "Impossible d'extraire le départ et/ou l'arrivée de la phrase",
+            "error": random.choice(errors),
             "parsed": trip
         }
 

@@ -84,9 +84,14 @@ export default function App() {
         };
         setMessages((prev) => [...prev, aiMessage]);
       } else {
+        const fallbacks = [
+          "Je ne peux vous aider dans cette demande. Cette phrase ne m'aide pas à identifier votre trajet. Veuillez préciser votre gare de départ et d'arrivée.",
+          "Cette formulation ne me permet pas de trouver votre trajet. Pouvez-vous préciser départ et arrivée ?",
+          "Je n'ai pas saisi votre demande. Pouvez-vous reformuler en indiquant gare de départ et d'arrivée ?",
+        ];
         const errorText =
           result.error ||
-          "Désolé, je n'ai pas pu extraire le départ et l'arrivée. Essayez par exemple : « De Lyon à Lille » ou « Je veux aller à Paris depuis Valenciennes ».";
+          fallbacks[Math.floor(Math.random() * fallbacks.length)];
         setMessages((prev) => [
           ...prev,
           {

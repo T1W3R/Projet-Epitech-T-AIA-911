@@ -203,9 +203,14 @@ export async function findPathFromNaturalLanguage(
   const { departure, arrival } = await parseResponse.json();
 
   if (!departure || !arrival) {
+    const errors = [
+      "Je ne peux vous aider dans cette demande. Cette phrase ne m'aide pas à identifier votre trajet.",
+      "Cette formulation ne me permet pas de trouver votre trajet. Pouvez-vous préciser départ et arrivée ?",
+      "Je n'ai pas saisi votre demande. Pouvez-vous reformuler en indiquant gare de départ et d'arrivée ?",
+    ];
     return {
       success: false,
-      error: "Impossible d'extraire le départ et/ou l'arrivée de la phrase",
+      error: errors[Math.floor(Math.random() * errors.length)],
       parsed: { departure, arrival },
     };
   }
@@ -224,9 +229,13 @@ export async function findPathFromNaturalLanguage(
   }
 
   if (!fromId || !toId) {
+    const errors = [
+      `La gare « ${departure} » ou « ${arrival} » n'est pas reconnue dans notre réseau.`,
+      `Je ne trouve pas ces gares dans notre base. Pouvez-vous vérifier l'orthographe de « ${departure} » et « ${arrival} » ?`,
+    ];
     return {
       success: false,
-      error: `Gare non trouvée pour "${departure}" ou "${arrival}"`,
+      error: errors[Math.floor(Math.random() * errors.length)],
       parsed: { departure, arrival },
     };
   }
@@ -251,9 +260,13 @@ export async function findPathFromNaturalLanguage(
 
   const result = transformSncfJourneyToPath(sncfData, departure, arrival);
   if (!result) {
+    const errors = [
+      "Aucune correspondance n'est disponible entre ces gares.",
+      "Je ne trouve aucun trajet pour cette relation.",
+    ];
     return {
       success: false,
-      error: "Aucun trajet trouvé entre ces gares",
+      error: errors[Math.floor(Math.random() * errors.length)],
       parsed: { departure, arrival },
     };
   }

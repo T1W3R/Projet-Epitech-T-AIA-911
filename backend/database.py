@@ -2,6 +2,7 @@ from pymongo import MongoClient
 import unicodedata
 import re
 import math
+import random
 import networkx as nx
 from datetime import datetime, timedelta
 
@@ -490,49 +491,55 @@ def find_shortest_path(departure_city: str, arrival_city: str, date: str = None)
         G = build_train_graph(date)
 
         if G.number_of_nodes() == 0:
-            return {
-                "success": False,
-                "error": "Graphe vide - aucune donnée de train disponible"
-            }
+            errors = [
+                "Le service de recherche de trajets est temporairement indisponible. Réessayez dans quelques instants.",
+                "Nous rencontrons des difficultés techniques. Je ne peux pas traiter votre demande pour le moment.",
+            ]
+            return {"success": False, "error": random.choice(errors)}
 
         # Trouver les IDs des gares
         departure_id = find_station_id(departure_city)
         arrival_id = find_station_id(arrival_city)
 
         if not departure_id:
-            return {
-                "success": False,
-                "error": f"Gare de départ non trouvée: {departure_city}"
-            }
+            errors = [
+                f"La gare de départ « {departure_city} » n'est pas reconnue dans notre réseau.",
+                f"Je ne trouve pas la gare « {departure_city} » dans notre base. Pouvez-vous vérifier l'orthographe ?",
+            ]
+            return {"success": False, "error": random.choice(errors)}
 
         if not arrival_id:
-            return {
-                "success": False,
-                "error": f"Gare d'arrivée non trouvée: {arrival_city}"
-            }
+            errors = [
+                f"La gare d'arrivée « {arrival_city} » n'est pas reconnue dans notre réseau.",
+                f"Je ne trouve pas la gare « {arrival_city} » dans notre base. Pouvez-vous vérifier l'orthographe ?",
+            ]
+            return {"success": False, "error": random.choice(errors)}
 
         # Vérifier que les gares sont dans le graphe
         if departure_id not in G:
-            return {
-                "success": False,
-                "error": f"Gare de départ {departure_city} non connectée dans le réseau"
-            }
+            errors = [
+                f"La gare « {departure_city} » n'est pas desservie par notre réseau.",
+                f"Cette gare « {departure_city} » n'est pas connectée à nos services.",
+            ]
+            return {"success": False, "error": random.choice(errors)}
 
         if arrival_id not in G:
-            return {
-                "success": False,
-                "error": f"Gare d'arrivée {arrival_city} non connectée dans le réseau"
-            }
+            errors = [
+                f"La gare « {arrival_city} » n'est pas desservie par notre réseau.",
+                f"Cette gare « {arrival_city} » n'est pas connectée à nos services.",
+            ]
+            return {"success": False, "error": random.choice(errors)}
 
         # Trouver le chemin le plus court (Dijkstra)
         try:
             path = nx.dijkstra_path(G, departure_id, arrival_id, weight="duration")
             total_duration = nx.dijkstra_path_length(G, departure_id, arrival_id, weight="duration")
         except nx.NetworkXNoPath:
-            return {
-                "success": False,
-                "error": f"Aucun trajet trouvé entre {departure_city} et {arrival_city}"
-            }
+            errors = [
+                f"Aucune correspondance n'est disponible entre « {departure_city} » et « {arrival_city} ».",
+                f"Je ne trouve aucun trajet pour cette relation. Les gares « {departure_city} » et « {arrival_city} » ne sont peut-être pas reliées.",
+            ]
+            return {"success": False, "error": random.choice(errors)}
 
         # Construire le résultat détaillé
         path_details = []
@@ -599,26 +606,29 @@ def find_all_paths(departure_city: str, arrival_city: str, date: str = None, max
         arrival_id = find_station_id(arrival_city)
 
         if not departure_id or not arrival_id:
-            return {
-                "success": False,
-                "error": "Gare(s) non trouvée(s)"
-            }
+            errors = [
+                "Les gares indiquées ne sont pas reconnues dans notre réseau.",
+                "Je ne trouve pas ces gares dans notre base. Pouvez-vous vérifier les noms ?",
+            ]
+            return {"success": False, "error": random.choice(errors)}
 
         if departure_id not in G or arrival_id not in G:
-            return {
-                "success": False,
-                "error": "Gare(s) non connectée(s) dans le réseau"
-            }
+            errors = [
+                "Les gares indiquées ne sont pas desservies par notre réseau.",
+                "Ces gares ne sont pas connectées à nos services.",
+            ]
+            return {"success": False, "error": random.choice(errors)}
 
         # Trouver les k plus courts chemins
         try:
             paths = list(nx.shortest_simple_paths(G, departure_id, arrival_id, weight="duration"))
             paths = paths[:max_paths]  # Limiter le nombre de résultats
         except nx.NetworkXNoPath:
-            return {
-                "success": False,
-                "error": "Aucun trajet trouvé"
-            }
+            errors = [
+                "Aucune correspondance n'est disponible pour ce trajet.",
+                "Je ne trouve aucun trajet pour cette relation.",
+            ]
+            return {"success": False, "error": random.choice(errors)}
 
         results = []
         for idx, path in enumerate(paths):
