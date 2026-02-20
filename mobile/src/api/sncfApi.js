@@ -19,7 +19,6 @@ function sncfFetch(path, params = {}) {
  * Évite Lille -> Lillers, Paris -> Parisis, etc.
  */
 function placeMatchesQuery(place, query) {
-  console.log(place, query);
   const name = (place.name || place.label || "").toLowerCase();
   const q = (query || "").toLowerCase().trim();
   if (!q) return false;
@@ -71,6 +70,16 @@ async function fetchSncfJourneys(fromId, toId, datetime = null) {
 }
 
 /**
+ * Formate une date Navitia (YYYYMMDDTHHMMSS) en heure HH:MM.
+ */
+function formatNavitiaTime(datetimeStr) {
+  if (!datetimeStr || datetimeStr.length < 12) return "??:??";
+  const h = datetimeStr.substring(9, 11);
+  const m = datetimeStr.substring(11, 13);
+  return `${h}:${m}`;
+}
+
+/**
  * Transforme la réponse Navitia/SNCF en format compatible avec JourneyMap.
  */
 function transformSncfJourneyToPath(sncfData, departureName, arrivalName) {
@@ -78,6 +87,19 @@ function transformSncfJourneyToPath(sncfData, departureName, arrivalName) {
   if (journeys.length === 0) return null;
 
   const journey = journeys[0];
+
+  // Extraire les horaires de tous les trajets (max 8)
+  const journeysOptions = journeys.slice(0, 8).map((j) => {
+    const duration = j.duration || 0;
+    const totalMins = Math.round(duration / 60);
+    const h = Math.floor(totalMins / 60);
+    const m = totalMins % 60;
+    return {
+      departure_time: formatNavitiaTime(j.departure_date_time),
+      arrival_time: formatNavitiaTime(j.arrival_date_time),
+      duration_formatted: `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`,
+    };
+  });
   const path = [];
   const segments = [];
   const seen = new Set();
@@ -149,6 +171,7 @@ function transformSncfJourneyToPath(sncfData, departureName, arrivalName) {
     number_of_stops: path.length,
     path,
     segments,
+    journeysOptions,
   };
 }
 
