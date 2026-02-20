@@ -49,17 +49,26 @@ GENTILES = {
     "marseillais": "marseille",
 }
 
+# Villes souvent confondues (ex: NER retourne Lillers au lieu de Lille)
+CITY_CORRECTIONS = {
+    "lillers": "lille",
+    "parisis": "paris",
+}
+
 # Mots à ignorer même s'ils existent comme communes
 IGNORED_WORDS = {"vers", "pour", "a", "de", "du", "des", "la", "le", "les", "en", "au", "aux"}
 
-# Grandes villes françaises à toujours reconnaître
+# Grandes villes françaises à toujours reconnaître (fallback rapide)
 MAJOR_CITIES = {
     "paris", "lyon", "marseille", "toulouse", "nice", "nantes", "strasbourg",
     "montpellier", "bordeaux", "lille", "rennes", "reims", "toulon", "grenoble",
     "dijon", "angers", "nimes", "aix en provence", "saint etienne", "brest",
     "le havre", "clermont ferrand", "tours", "amiens", "limoges", "perpignan",
     "metz", "besancon", "orleans", "rouen", "mulhouse", "caen", "nancy",
-    "avignon", "poitiers", "lavaur", "rhone"
+    "avignon", "poitiers", "lavaur", "rhone",
+    # Villes du Nord et autres avec gares SNCF
+    "maubeuge", "valenciennes", "bethune", "lens", "dunkerque", "calais",
+    "arras", "douai", "cambrai", "hazebrouck", "saint quentin", "compiègne",
 }
 
 
@@ -99,6 +108,31 @@ def normalize_commune_name(name: str) -> str:
     return GENTILES.get(name, name)
 
 
+def _extract_cities_from_prepositions(sentence: str) -> list:
+    """
+    Extrait les noms de villes après les prépositions (de, depuis, à, vers, pour).
+    Vérifie chaque candidat dans la base GTFS - reconnaît toute ville avec une gare.
+    """
+    normalized = normalize_text(sentence)
+    normalized = re.sub(r"\d+e?\s*arrondissement", "", normalized)
+    normalized = re.sub(r"\s+", " ", normalized).strip()
+
+    # Pattern: préposition suivie d'un ou plusieurs mots (jusqu'à 3 pour "aix en provence")
+    pattern = r"(?:de|depuis|a|vers|pour)\s+([a-z]+(?:\s+[a-z]+){0,2})"
+    matches = re.findall(pattern, normalized)
+
+    found = []
+    for match in matches:
+        candidate = match.strip()
+        if len(candidate) < 2 or candidate in IGNORED_WORDS:
+            continue
+        # Vérifier dans la base GTFS si cette ville a une gare
+        if database.station_exists_for_city(candidate):
+            found.append(candidate)
+
+    return found
+
+
 def extract_commune(sentence: str):
     """Extrait les villes d'une phrase en utilisant les stops GTFS et les grandes villes"""
     normalized_sentence = normalize_text(sentence)
@@ -108,12 +142,18 @@ def extract_commune(sentence: str):
 
     found = []
 
-    # D'abord chercher les grandes villes connues
+    # 1. Chercher les grandes villes connues (fallback rapide)
     for city in MAJOR_CITIES:
         pattern = rf"(?<!\w){re.escape(city)}(?!\w)"
         if re.search(pattern, normalized_sentence):
             found.append(city)
 
+    # 2. Extraire les villes après prépositions et vérifier dans la base GTFS
+    #    (reconnaît Maubeuge, Valenciennes, Bethune, etc. - toute ville avec gare)
+    db_cities = _extract_cities_from_prepositions(sentence)
+    for city in db_cities:
+        if city not in found:
+            found.append(city)
 
     # Dédupliquer et trier par ordre d'apparition dans la phrase
     unique_found = []
@@ -141,6 +181,8 @@ def extract_commune_ai(sentence: str) -> list:
         for city in cities_ai:
             normalized = normalize_commune_name(city)
             if normalized and len(normalized) >= 2 and normalized not in IGNORED_WORDS:
+                # Corriger les confusions connues (Lillers -> Lille, etc.)
+                normalized = CITY_CORRECTIONS.get(normalized, normalized)
                 normalized_cities.append(normalized)
 
         if normalized_cities:

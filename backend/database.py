@@ -86,21 +86,36 @@ def get_nearest_station(lat: float, lon: float):
         return None
 
 
+def _city_matches_station(city: str, stop_name: str) -> bool:
+    """
+    Vérifie si une ville correspond à un nom de gare.
+    Utilise les limites de mot pour éviter Lille -> Lillers, Paris -> Parisis, etc.
+    """
+    if not city or not stop_name:
+        return False
+    # Match mot entier: "lille" matche "Lille" mais pas "Lillers"
+    pattern = r"(?<!\w)" + re.escape(city) + r"(?!\w)"
+    return bool(re.search(pattern, stop_name, re.IGNORECASE))
+
+
 def get_nearest_station_from_city(city_name: str):
     """
     Trouve la gare la plus proche d'une ville donnée.
     Recherche par nom de ville dans les gares.
+    Utilise les limites de mot pour éviter les confusions (ex: Lille vs Lillers).
     """
     try:
         normalized_city = normalize_text(city_name)
 
-        # Recherche directe dans le nom de la gare
-        # Pattern: cherche le nom de ville dans stop_name
-        regex_pattern = re.compile(f".*{re.escape(normalized_city)}.*", re.IGNORECASE)
+        # 1. Recherche avec limites de mot (évite Lille -> Lillers)
+        word_boundary_regex = re.compile(
+            r"(?<!\w)" + re.escape(normalized_city) + r"(?!\w)",
+            re.IGNORECASE
+        )
 
         # D'abord chercher les gares principales (location_type = 1)
         station = stops.find_one({
-            "stop_name": regex_pattern,
+            "stop_name": word_boundary_regex,
             "location_type": "1"
         })
 
@@ -109,25 +124,24 @@ def get_nearest_station_from_city(city_name: str):
 
         # Sinon chercher dans tous les arrêts
         station = stops.find_one({
-            "stop_name": regex_pattern
+            "stop_name": word_boundary_regex
         })
 
         if station:
             return station
 
-        # Recherche plus flexible avec normalisation
+        # 2. Recherche manuelle avec limites de mot
         all_stations = list(stops.find({"location_type": "1"}))
-
         for s in all_stations:
             stop_name = normalize_text(s.get("stop_name", ""))
-            if normalized_city in stop_name:
+            if _city_matches_station(normalized_city, stop_name):
                 return s
 
-        # Dernière tentative: tous les stops
+        # 3. Dernière tentative: tous les stops
         all_stops = list(stops.find({}))
         for s in all_stops:
             stop_name = normalize_text(s.get("stop_name", ""))
-            if normalized_city in stop_name:
+            if _city_matches_station(normalized_city, stop_name):
                 return s
 
         return None
@@ -392,35 +406,48 @@ def build_train_graph(date: str = None):
         return nx.DiGraph()
 
 
+def station_exists_for_city(city_or_name: str) -> bool:
+    """
+    Vérifie si une gare existe pour cette ville.
+    Utilisé pour la reconnaissance des villes dans le parser.
+    """
+    return find_station_id(city_or_name) is not None
+
+
 def find_station_id(city_or_name: str) -> str:
     """
     Trouve l'ID de la gare à partir d'un nom de ville ou de gare.
     Recherche flexible avec normalisation.
+    Utilise les limites de mot pour éviter Lille -> Lillers.
     """
     normalized = normalize_text(city_or_name)
 
-    # Recherche exacte d'abord
+    # Recherche avec limites de mot (évite Lille -> Lillers)
+    word_boundary_regex = re.compile(
+        r"(?<!\w)" + re.escape(normalized) + r"(?!\w)",
+        re.IGNORECASE
+    )
+
     station = stops.find_one({
-        "stop_name": re.compile(f".*{re.escape(normalized)}.*", re.IGNORECASE),
+        "stop_name": word_boundary_regex,
         "location_type": "1"
     })
 
     if station:
         return station["stop_id"]
 
-    # Recherche dans tous les stops
+    # Recherche manuelle dans les gares principales
     all_stations = list(stops.find({"location_type": "1"}))
-
     for s in all_stations:
         stop_name = normalize_text(s.get("stop_name", ""))
-        if normalized in stop_name:
+        if _city_matches_station(normalized, stop_name):
             return s["stop_id"]
 
     # Recherche dans les arrêts et retourner le parent
     all_stops = list(stops.find({}))
     for s in all_stops:
         stop_name = normalize_text(s.get("stop_name", ""))
-        if normalized in stop_name:
+        if _city_matches_station(normalized, stop_name):
             parent = s.get("parent_station")
             if parent:
                 return parent
