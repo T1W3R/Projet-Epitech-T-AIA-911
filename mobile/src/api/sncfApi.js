@@ -97,7 +97,10 @@ function transformSncfJourneyToPath(sncfData, departureName, arrivalName) {
     return {
       departure_time: formatNavitiaTime(j.departure_date_time),
       arrival_time: formatNavitiaTime(j.arrival_date_time),
-      duration_formatted: `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`,
+      duration_formatted: `${String(h).padStart(2, "0")}:${String(m).padStart(
+        2,
+        "0",
+      )}`,
     };
   });
   const path = [];
@@ -190,7 +193,7 @@ export async function findPathFromNaturalLanguage(
   if (userLat != null) parseBody.user_lat = userLat;
   if (userLon != null) parseBody.user_lon = userLon;
 
-  const parseResponse = await fetch(`http://10.17.72.191:8000/parse_trip`, {
+  const parseResponse = await fetch(`http://10.17.71.217:8000/parse_trip`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(parseBody),

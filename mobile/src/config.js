@@ -8,7 +8,7 @@
 import { Platform } from "react-native";
 
 // À MODIFIER : IP de ton PC pour appareil physique (même WiFi que le téléphone)
-const BACKEND_IP = "10.17.72.191";
+const BACKEND_IP = "10.17.71.217";
 
 const getApiBaseUrl = () => {
   if (__DEV__) {

@@ -99,51 +99,103 @@ def _city_matches_station(city: str, stop_name: str) -> bool:
     return bool(re.search(pattern, stop_name, re.IGNORECASE))
 
 
+# Alias: "gare de lyon" = Paris Gare de Lyon (la gare parisienne), "ville de lyon" = Lyon
+STATION_ALIASES = {
+    "gare de lyon": "Paris Gare de Lyon",
+    "gare lyon": "Paris Gare de Lyon",
+    "ville de lyon": "Lyon Part-Dieu",
+    "lyon ville": "Lyon Part-Dieu",
+}
+
+# Villes avec plusieurs gares : préférer la gare principale (nom partiel à chercher)
+CITY_PREFERRED_STATION = {
+    "lyon": "Part-Dieu",  # Lyon Part-Dieu > Lyon Perrache, Lyon-Saint-Exupéry
+    "paris": None,  # Pas de préférence unique pour Paris
+}
+
+
+def _resolve_station_query(query: str) -> str:
+    """Résout les alias (gare de lyon, ville de lyon, etc.) vers le nom de gare cible."""
+    normalized = normalize_text(query).strip()
+    return STATION_ALIASES.get(normalized, query)
+
+
+def _pick_preferred_station(matches: list, city_key: str):
+    """
+    Quand plusieurs gares matchent (ex: Lyon Part-Dieu, Lyon Perrache),
+    retourne la gare préférée selon CITY_PREFERRED_STATION.
+    """
+    preferred = CITY_PREFERRED_STATION.get(city_key)
+    if not preferred or not matches:
+        return matches[0] if matches else None
+
+    for s in matches:
+        if preferred.lower() in normalize_text(s.get("stop_name", "")):
+            return s
+    return matches[0]
+
+
 def get_nearest_station_from_city(city_name: str):
     """
     Trouve la gare la plus proche d'une ville donnée.
     Recherche par nom de ville dans les gares.
-    Utilise les limites de mot pour éviter les confusions (ex: Lille vs Lillers).
+    Gère Lyon (ville vs gare de Lyon/Paris), Lille vs Lillers, etc.
     """
     try:
-        normalized_city = normalize_text(city_name)
+        # Résoudre les alias : "gare de lyon" -> Paris, "ville de lyon" -> Lyon Part-Dieu
+        resolved = _resolve_station_query(city_name)
+        normalized_city = normalize_text(resolved)
 
-        # 1. Recherche avec limites de mot (évite Lille -> Lillers)
+        # 1. Recherche exacte par nom de gare (pour les alias)
+        if resolved != city_name:
+            exact_regex = re.compile(r"^" + re.escape(normalized_city) + r"$", re.IGNORECASE)
+            station = stops.find_one({
+                "stop_name": {"$regex": exact_regex},
+                "location_type": "1"
+            })
+            if station:
+                return station
+            # Fallback: recherche partielle
+            for s in stops.find({"location_type": "1"}):
+                if normalized_city in normalize_text(s.get("stop_name", "")):
+                    return s
+
+        # 2. Recherche avec limites de mot (évite Lille -> Lillers)
         word_boundary_regex = re.compile(
             r"(?<!\w)" + re.escape(normalized_city) + r"(?!\w)",
             re.IGNORECASE
         )
 
-        # D'abord chercher les gares principales (location_type = 1)
-        station = stops.find_one({
+        all_matches = list(stops.find({
             "stop_name": word_boundary_regex,
             "location_type": "1"
-        })
+        }))
 
-        if station:
-            return station
+        if all_matches:
+            city_key = normalized_city.split()[0] if normalized_city else normalized_city
+            return _pick_preferred_station(all_matches, city_key)
 
         # Sinon chercher dans tous les arrêts
-        station = stops.find_one({
-            "stop_name": word_boundary_regex
-        })
+        all_matches = list(stops.find({"stop_name": word_boundary_regex}))
+        if all_matches:
+            city_key = normalized_city.split()[0] if normalized_city else normalized_city
+            return _pick_preferred_station(all_matches, city_key)
 
-        if station:
-            return station
-
-        # 2. Recherche manuelle avec limites de mot
+        # 3. Recherche manuelle avec limites de mot
         all_stations = list(stops.find({"location_type": "1"}))
-        for s in all_stations:
-            stop_name = normalize_text(s.get("stop_name", ""))
-            if _city_matches_station(normalized_city, stop_name):
-                return s
+        matches = [s for s in all_stations
+                   if _city_matches_station(normalized_city, s.get("stop_name", ""))]
+        if matches:
+            city_key = normalized_city.split()[0] if normalized_city else normalized_city
+            return _pick_preferred_station(matches, city_key)
 
-        # 3. Dernière tentative: tous les stops
+        # 4. Dernière tentative: tous les stops
         all_stops = list(stops.find({}))
-        for s in all_stops:
-            stop_name = normalize_text(s.get("stop_name", ""))
-            if _city_matches_station(normalized_city, stop_name):
-                return s
+        matches = [s for s in all_stops
+                   if _city_matches_station(normalized_city, s.get("stop_name", ""))]
+        if matches:
+            city_key = normalized_city.split()[0] if normalized_city else normalized_city
+            return _pick_preferred_station(matches, city_key)
 
         return None
     except Exception as e:
@@ -418,10 +470,17 @@ def station_exists_for_city(city_or_name: str) -> bool:
 def find_station_id(city_or_name: str) -> str:
     """
     Trouve l'ID de la gare à partir d'un nom de ville ou de gare.
-    Recherche flexible avec normalisation.
-    Utilise les limites de mot pour éviter Lille -> Lillers.
+    Gère Lyon (ville vs gare de Lyon/Paris), Lille vs Lillers, etc.
     """
-    normalized = normalize_text(city_or_name)
+    # Résoudre les alias : "gare de lyon" -> Paris, "ville de lyon" -> Lyon Part-Dieu
+    resolved = _resolve_station_query(city_or_name)
+    normalized = normalize_text(resolved)
+
+    # Recherche exacte pour les alias
+    if resolved != city_or_name:
+        for s in stops.find({"location_type": "1"}):
+            if normalized in normalize_text(s.get("stop_name", "")):
+                return s["stop_id"]
 
     # Recherche avec limites de mot (évite Lille -> Lillers)
     word_boundary_regex = re.compile(
@@ -429,20 +488,22 @@ def find_station_id(city_or_name: str) -> str:
         re.IGNORECASE
     )
 
-    station = stops.find_one({
+    all_matches = list(stops.find({
         "stop_name": word_boundary_regex,
         "location_type": "1"
-    })
+    }))
 
-    if station:
-        return station["stop_id"]
+    if all_matches:
+        station = _pick_preferred_station(all_matches, normalized.split()[0] if normalized else normalized)
+        return station["stop_id"] if station else None
 
     # Recherche manuelle dans les gares principales
     all_stations = list(stops.find({"location_type": "1"}))
-    for s in all_stations:
-        stop_name = normalize_text(s.get("stop_name", ""))
-        if _city_matches_station(normalized, stop_name):
-            return s["stop_id"]
+    matches = [s for s in all_stations
+               if _city_matches_station(normalized, s.get("stop_name", ""))]
+    if matches:
+        station = _pick_preferred_station(matches, normalized.split()[0] if normalized else normalized)
+        return station["stop_id"] if station else None
 
     # Recherche dans les arrêts et retourner le parent
     all_stops = list(stops.find({}))

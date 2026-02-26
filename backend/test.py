@@ -13,6 +13,10 @@ tests = [
     # Villes du Nord (petites villes)
     "trajet de Maubeuge à Valenciennes",
     "train depuis Bethune vers Lille",
+    # Lyon / gare de Lyon / ville de Lyon
+    "je veux aller à la ville de Lyon",
+    "trajet de Paris à la gare de Lyon",
+    "de Lyon à Marseille",
 ]
 
 for t in tests:

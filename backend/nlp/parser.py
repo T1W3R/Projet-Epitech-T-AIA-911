@@ -55,6 +55,15 @@ CITY_CORRECTIONS = {
     "parisis": "paris",
 }
 
+# Expressions multi-mots : "gare de lyon" = Paris Gare de Lyon, "ville de lyon" = Lyon
+# La base database résout "gare de lyon" vers Paris Gare de Lyon
+CITY_PHRASE_ALIASES = {
+    "gare de lyon": "gare de lyon",  # → Paris Gare de Lyon (alias dans database)
+    "gare lyon": "gare de lyon",
+    "ville de lyon": "lyon",         # → Lyon Part-Dieu
+    "lyon ville": "lyon",
+}
+
 # Mots à ignorer même s'ils existent comme communes
 IGNORED_WORDS = {"vers", "pour", "a", "de", "du", "des", "la", "le", "les", "en", "au", "aux"}
 
@@ -108,6 +117,24 @@ def normalize_commune_name(name: str) -> str:
     return GENTILES.get(name, name)
 
 
+def _extract_phrase_aliases(sentence: str) -> list:
+    """
+    Extrait les expressions connues (gare de lyon, ville de lyon, etc.)
+    avant l'extraction standard, pour éviter les confusions Lyon/Paris.
+    """
+    normalized = normalize_text(sentence)
+    found = []
+    for phrase, canonical in CITY_PHRASE_ALIASES.items():
+        # Chercher la phrase (avec "la" optionnel : "la gare de lyon", "gare de lyon")
+        pattern = r"(?:la\s+)?" + re.escape(phrase) + r"(?:\s|$|,)"
+        if re.search(pattern, normalized):
+            if database.station_exists_for_city(canonical):
+                found.append(canonical)
+            elif database.station_exists_for_city(phrase):
+                found.append(phrase)
+    return found
+
+
 def _extract_cities_from_prepositions(sentence: str) -> list:
     """
     Extrait les noms de villes après les prépositions (de, depuis, à, vers, pour).
@@ -117,16 +144,27 @@ def _extract_cities_from_prepositions(sentence: str) -> list:
     normalized = re.sub(r"\d+e?\s*arrondissement", "", normalized)
     normalized = re.sub(r"\s+", " ", normalized).strip()
 
+    found = []
+
+    # D'abord les expressions multi-mots (gare de lyon, ville de lyon)
+    phrase_cities = _extract_phrase_aliases(sentence)
+    found.extend(phrase_cities)
+
     # Pattern: préposition suivie d'un ou plusieurs mots (jusqu'à 3 pour "aix en provence")
     pattern = r"(?:de|depuis|a|vers|pour)\s+([a-z]+(?:\s+[a-z]+){0,2})"
     matches = re.findall(pattern, normalized)
 
-    found = []
+    # Si "gare de lyon" est déjà trouvé, ne pas ajouter "lyon" (ambiguïté Paris/Lyon)
+    has_gare_de_lyon = "gare de lyon" in found
+
     for match in matches:
         candidate = match.strip()
         if len(candidate) < 2 or candidate in IGNORED_WORDS:
             continue
-        # Vérifier dans la base GTFS si cette ville a une gare
+        if candidate in found:
+            continue
+        if has_gare_de_lyon and candidate == "lyon":
+            continue  # "gare de lyon" = Paris, pas Lyon
         if database.station_exists_for_city(candidate):
             found.append(candidate)
 
@@ -216,12 +254,12 @@ def parse_trip_ai(sentence: str):
     arrival = None
 
     for c in communes:
-        # Pattern départ : de/depuis suivi de la ville
-        if re.search(rf"(?:de|depuis)\s+{re.escape(c)}", normalized_sentence):
+        # Pattern départ : de/depuis suivi de la ville (article optionnel : la, le, les)
+        if re.search(rf"(?:de|depuis)\s+(?:la|le|les)?\s*{re.escape(c)}", normalized_sentence):
             departure = c
 
-        # Pattern arrivée : à/vers/pour suivi de la ville
-        if re.search(rf"(?:a|vers|pour)\s+{re.escape(c)}", normalized_sentence):
+        # Pattern arrivée : à/vers/pour suivi de la ville (article optionnel)
+        if re.search(rf"(?:a|vers|pour)\s+(?:la|le|les)?\s*{re.escape(c)}", normalized_sentence):
             arrival = c
 
     # Fallback si pas de préposition détectée
@@ -253,12 +291,12 @@ def parse_trip(sentence: str):
     arrival = None
 
     for c in communes:
-        # Pattern départ : de/depuis suivi de la ville
-        if re.search(rf"(?:de|depuis)\s+{re.escape(c)}", normalized_sentence):
+        # Pattern départ : de/depuis suivi de la ville (article optionnel : la, le, les)
+        if re.search(rf"(?:de|depuis)\s+(?:la|le|les)?\s*{re.escape(c)}", normalized_sentence):
             departure = c
 
-        # Pattern arrivée : à/vers/pour suivi de la ville
-        if re.search(rf"(?:a|vers|pour)\s+{re.escape(c)}", normalized_sentence):
+        # Pattern arrivée : à/vers/pour suivi de la ville (article optionnel)
+        if re.search(rf"(?:a|vers|pour)\s+(?:la|le|les)?\s*{re.escape(c)}", normalized_sentence):
             arrival = c
 
     # Fallback si pas de préposition détectée
