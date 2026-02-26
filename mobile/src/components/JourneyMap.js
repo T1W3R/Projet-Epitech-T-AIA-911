@@ -57,7 +57,11 @@ export default function JourneyMap({
   departure,
   arrival,
   journeysOptions = [],
+  via = [],
 }) {
+  // Trajet avec étapes = plusieurs segments OU via explicite détecté par le backend
+  const hasSteps =
+    (segments && segments.length > 1) || (via && via.length > 0);
   const [fullScreen, setFullScreen] = useState(false);
   const mapRef = useRef(null);
   const coordinates = useMemo(() => {
@@ -104,6 +108,9 @@ export default function JourneyMap({
           <Text style={styles.title}>Trajet SNCF</Text>
           <Text style={styles.subtitle}>
             {departure} → {arrival}
+            {via?.length > 0 && (
+              <Text style={styles.viaText}> (via {via.join(", ")})</Text>
+            )}
           </Text>
           <Text style={styles.duration}>Durée totale : {totalDuration}</Text>
         </View>
@@ -119,41 +126,57 @@ export default function JourneyMap({
         </View>
         {journeysOptions.length > 0 && (
           <View style={styles.journeysSection}>
-            <Text style={styles.journeysTitle}>Horaires de départ</Text>
+            <Text style={styles.journeysTitle}>
+              Horaires de départ les plus proches
+            </Text>
             {journeysOptions.map((opt, i) => (
               <View key={i} style={styles.journeyOption}>
                 <Text style={styles.journeyOptionTime}>
-                  {opt.departure_time} → {opt.arrival_time}
+                  {hasSteps
+                    ? opt.departure_time
+                    : `${opt.departure_time} → ${opt.arrival_time}`}
                 </Text>
-                <Text style={styles.journeyOptionDuration}>
-                  Durée : {opt.duration_formatted}
-                </Text>
+                {!hasSteps && (
+                  <Text style={styles.journeyOptionDuration}>
+                    Durée : {opt.duration_formatted}
+                  </Text>
+                )}
               </View>
             ))}
-            <TouchableOpacity
-              style={styles.buyButton}
-              onPress={() =>
-                Linking.openURL(buildSncfSearchUrl(departure, arrival))
-              }
-              activeOpacity={0.8}
-            >
-              <Text style={styles.buyButtonText}>🎫 Acheter les billets</Text>
-            </TouchableOpacity>
+            {!hasSteps && (
+              <TouchableOpacity
+                style={styles.buyButton}
+                onPress={() =>
+                  Linking.openURL(buildSncfSearchUrl(departure, arrival))
+                }
+                activeOpacity={0.8}
+              >
+                <Text style={styles.buyButtonText}>🎫 Acheter les billets</Text>
+              </TouchableOpacity>
+            )}
           </View>
         )}
-        {segments && segments.length > 0 && (
+        {((segments && segments.length > 0) || (via?.length > 0)) && (
           <View style={styles.segments}>
             <Text style={styles.segmentsTitle}>Étapes</Text>
-            {segments.map((seg, i) => (
-              <View key={i} style={styles.segment}>
+            {segments && segments.length > 0 ? (
+              segments.map((seg, i) => (
+                <View key={i} style={styles.segment}>
+                  <Text style={styles.segmentText}>
+                    {seg.from} → {seg.to}
+                  </Text>
+                  <Text style={styles.segmentDuration}>
+                    {seg.duration_formatted}
+                  </Text>
+                </View>
+              ))
+            ) : (
+              <View style={styles.segment}>
                 <Text style={styles.segmentText}>
-                  {seg.from} → {seg.to}
-                </Text>
-                <Text style={styles.segmentDuration}>
-                  {seg.duration_formatted}
+                  {departure} → {via.join(" → ")} → {arrival}
                 </Text>
               </View>
-            ))}
+            )}
           </View>
         )}
       </View>
@@ -205,6 +228,9 @@ export default function JourneyMap({
         <Text style={styles.title}>Trajet SNCF</Text>
         <Text style={styles.subtitle}>
           {departure} → {arrival}
+          {via?.length > 0 && (
+            <Text style={styles.viaText}> (via {via.join(", ")})</Text>
+          )}
         </Text>
         <Text style={styles.duration}>Durée totale : {totalDuration}</Text>
       </View>
@@ -231,26 +257,34 @@ export default function JourneyMap({
       </View>
       {journeysOptions.length > 0 && (
         <View style={styles.journeysSection}>
-          <Text style={styles.journeysTitle}>Horaires de départ</Text>
+          <Text style={styles.journeysTitle}>
+            Horaires de départ les plus proches
+          </Text>
           {journeysOptions.map((opt, i) => (
             <View key={i} style={styles.journeyOption}>
               <Text style={styles.journeyOptionTime}>
-                {opt.departure_time} → {opt.arrival_time}
+                {hasSteps
+                  ? opt.departure_time
+                  : `${opt.departure_time} → ${opt.arrival_time}`}
               </Text>
-              <Text style={styles.journeyOptionDuration}>
-                Durée : {opt.duration_formatted}
-              </Text>
+              {!hasSteps && (
+                <Text style={styles.journeyOptionDuration}>
+                  Durée : {opt.duration_formatted}
+                </Text>
+              )}
             </View>
           ))}
-          <TouchableOpacity
-            style={styles.buyButton}
-            onPress={() =>
-              Linking.openURL(buildSncfSearchUrl(departure, arrival))
-            }
-            activeOpacity={0.8}
-          >
-            <Text style={styles.buyButtonText}>🎫 Acheter les billets</Text>
-          </TouchableOpacity>
+          {!hasSteps && (
+            <TouchableOpacity
+              style={styles.buyButton}
+              onPress={() =>
+                Linking.openURL(buildSncfSearchUrl(departure, arrival))
+              }
+              activeOpacity={0.8}
+            >
+              <Text style={styles.buyButtonText}>🎫 Acheter les billets</Text>
+            </TouchableOpacity>
+          )}
         </View>
       )}
       <Modal
@@ -264,6 +298,9 @@ export default function JourneyMap({
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>
               {departure} → {arrival}
+              {via?.length > 0 && (
+                <Text style={styles.viaText}> (via {via.join(", ")})</Text>
+              )}
             </Text>
             <View style={styles.modalButtonsRowTrajet}>
               <TouchableOpacity
@@ -287,19 +324,27 @@ export default function JourneyMap({
           {mapContent(styles.mapFullScreen)}
         </View>
       </Modal>
-      {segments && segments.length > 0 && (
+      {((segments && segments.length > 0) || (via?.length > 0)) && (
         <View style={styles.segments}>
           <Text style={styles.segmentsTitle}>Étapes</Text>
-          {segments.map((seg, i) => (
-            <View key={i} style={styles.segment}>
+          {segments && segments.length > 0 ? (
+            segments.map((seg, i) => (
+              <View key={i} style={styles.segment}>
+                <Text style={styles.segmentText}>
+                  {seg.from} → {seg.to}
+                </Text>
+                <Text style={styles.segmentDuration}>
+                  {seg.duration_formatted}
+                </Text>
+              </View>
+            ))
+          ) : (
+            <View style={styles.segment}>
               <Text style={styles.segmentText}>
-                {seg.from} → {seg.to}
-              </Text>
-              <Text style={styles.segmentDuration}>
-                {seg.duration_formatted}
+                {departure} → {via.join(" → ")} → {arrival}
               </Text>
             </View>
-          ))}
+          )}
         </View>
       )}
     </View>
@@ -329,6 +374,10 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: "#333",
     marginTop: 2,
+  },
+  viaText: {
+    color: "#003366",
+    fontStyle: "italic",
   },
   duration: {
     fontSize: 13,

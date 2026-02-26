@@ -69,10 +69,14 @@ export default function App() {
       const result = await findPathFromNaturalLanguage(trimmed);
 
       if (result.success) {
+        const viaText =
+          result.via?.length > 0
+            ? `\nVia : ${result.via.join(", ")}`
+            : "";
         const aiMessage = {
           id: (Date.now() + 1).toString(),
           isUser: false,
-          text: `Trajet trouvé : ${result.departure_station} → ${result.arrival_station}\nDurée : ${result.total_duration_formatted}\n${result.number_of_stops} gare(s)`,
+          text: `Trajet trouvé : ${result.departure_station} → ${result.arrival_station}${viaText}\nDurée : ${result.total_duration_formatted}\n${result.number_of_stops} gare(s)`,
           journey: {
             path: result.path,
             segments: result.segments,
@@ -80,6 +84,7 @@ export default function App() {
             departure: result.departure_station,
             arrival: result.arrival_station,
             journeysOptions: result.journeysOptions || [],
+            via: result.via || [],
           },
         };
         setMessages((prev) => [...prev, aiMessage]);
@@ -137,6 +142,7 @@ export default function App() {
           departure={item.journey.departure}
           arrival={item.journey.arrival}
           journeysOptions={item.journey.journeysOptions}
+          via={item.journey.via}
         />
       )}
     </View>

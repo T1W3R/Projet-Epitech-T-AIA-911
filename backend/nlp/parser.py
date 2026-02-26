@@ -67,6 +67,47 @@ CITY_PHRASE_ALIASES = {
 # Mots à ignorer même s'ils existent comme communes
 IGNORED_WORDS = {"vers", "pour", "a", "de", "du", "des", "la", "le", "les", "en", "au", "aux"}
 
+# Schémas de phrases pour détecter les étapes intermédiaires (via, arrêts, etc.)
+# Capture 1 à 3 mots pour les noms composés (ex: aix en provence, gare de lyon)
+_CITY = r"(?:la|le|les)?\s*([a-z]+(?:\s+[a-z]+){0,2})"
+# Groupe qui capture "X" ou "X et Y" ou "X, Y, Z"
+_CITY_LIST = r"([a-z]+(?:\s+[a-z]+){0,2}(?:\s+et\s+[a-z]+(?:\s+[a-z]+){0,2}|\s*,\s*[a-z]+(?:\s+[a-z]+){0,2})*)"
+# Texte normalisé (sans accents) pour les patterns
+VIA_PATTERNS = [
+    r"via\s+" + _CITY_LIST,
+    r"en passant par\s+" + _CITY_LIST,
+    r"par\s+" + _CITY + r"(?:\s+puis\s+" + _CITY + r")*",
+    r"avec arret a\s+" + _CITY,
+    r"avec une? etape a\s+" + _CITY,
+    r"avec une? halte a\s+" + _CITY,
+    r"avec escale a\s+" + _CITY + r"(?:\s+et\s+" + _CITY + r")?",
+    r"avec correspondance a\s+" + _CITY,
+    r"en faisant escale a\s+" + _CITY,
+    r"en faisant etape a\s+" + _CITY,
+    r"avec un arret a\s+" + _CITY,
+    r"et passer par\s+" + _CITY,
+    r"passer par\s+" + _CITY,
+    r"faire une etape a\s+" + _CITY,
+    r"une correspondance a\s+" + _CITY,
+    r"puis\s+" + _CITY,
+    r"s'arreter a\s+" + _CITY,
+    r"faire halte a\s+" + _CITY,
+    r"trajet.*(?:via|par)\s+" + _CITY,
+    r"je voudrais passer par\s+" + _CITY,
+    r"voudrais passer par\s+" + _CITY,
+    r"en s'arretenant a\s+" + _CITY,
+    r"avec une escale a\s+" + _CITY,
+    r"en faisant halte a\s+" + _CITY,
+    r"avec une halte a\s+" + _CITY,
+    r"faire escale a\s+" + _CITY,
+    r"avec etape a\s+" + _CITY,
+    r"faire etape a\s+" + _CITY,
+    r"etape a\s+" + _CITY,
+    r"arret a\s+" + _CITY,
+    r"correspondance a\s+" + _CITY,
+    r"halte a\s+" + _CITY,
+]
+
 # Grandes villes françaises à toujours reconnaître (fallback rapide)
 MAJOR_CITIES = {
     "paris", "lyon", "marseille", "toulouse", "nice", "nantes", "strasbourg",
@@ -78,6 +119,7 @@ MAJOR_CITIES = {
     # Villes du Nord et autres avec gares SNCF
     "maubeuge", "valenciennes", "bethune", "lens", "dunkerque", "calais",
     "arras", "douai", "cambrai", "hazebrouck", "saint quentin", "compiègne",
+    "armentieres",
 }
 
 
@@ -135,6 +177,49 @@ def _extract_phrase_aliases(sentence: str) -> list:
     return found
 
 
+def _parse_list_trip(sentence: str):
+    """
+    Détecte le schéma "faire X, Y, Z" ou "X, Y, Z" (liste de villes).
+    Ex: "Je veux faire lille, Armentieres, dunkerque" -> dep=lille, arr=dunkerque, via=[armentieres]
+    Retourne None si le schéma ne matche pas.
+    """
+    normalized = normalize_text(sentence)
+    normalized = re.sub(r"\d+e?\s*arrondissement", "", normalized)
+    normalized = re.sub(r"\s+", " ", normalized).strip()
+
+    # Pattern: "faire" ou "aller" ou "trajet" suivi de liste X, Y, Z
+    # Ex: "Je veux faire lille, Armentieres, dunkerque"
+    list_patterns = [
+        r"(?:je\s+veux\s+)?(?:faire|aller|trajet)\s+([a-z]+(?:\s+[a-z]+){0,2}\s*(?:,\s*[a-z]+(?:\s+[a-z]+){0,2}\s*)+)",
+        r"(?:trajet\s+)?([a-z]+(?:\s+[a-z]+){0,2}\s*,\s*[a-z]+(?:\s+[a-z]+){0,2}\s*,\s*[a-z]+(?:\s+[a-z]+){0,2}(?:\s*,\s*[a-z]+(?:\s+[a-z]+){0,2})*)",
+    ]
+
+    for pat in list_patterns:
+        m = re.search(pat, normalized)
+        if m:
+            list_str = m.group(1).strip()
+            # Extraire chaque ville (séparées par virgule)
+            raw_cities = [c.strip() for c in re.split(r"\s*,\s*", list_str) if c.strip()]
+            cities = []
+            for c in raw_cities:
+                norm = normalize_commune_name(c)
+                if norm and len(norm) >= 2 and norm not in IGNORED_WORDS:
+                    if database.station_exists_for_city(norm):
+                        cities.append(norm)
+                    else:
+                        corrected = CITY_CORRECTIONS.get(norm, norm)
+                        if database.station_exists_for_city(corrected):
+                            cities.append(corrected)
+
+            if len(cities) >= 2:
+                departure = cities[0]
+                arrival = cities[-1]
+                via = cities[1:-1] if len(cities) > 2 else []
+                return {"departure": departure, "arrival": arrival, "via": via}
+
+    return None
+
+
 def _extract_cities_from_prepositions(sentence: str) -> list:
     """
     Extrait les noms de villes après les prépositions (de, depuis, à, vers, pour).
@@ -169,6 +254,73 @@ def _extract_cities_from_prepositions(sentence: str) -> list:
             found.append(candidate)
 
     return found
+
+
+def _extract_via_cities(sentence: str) -> list:
+    """
+    Extrait les villes des étapes intermédiaires à partir de nombreux schémas de phrases.
+    Exemples reconnus:
+    - "Paris à Lyon via Lille"
+    - "Paris à Marseille en passant par Lyon et Avignon"
+    - "De Paris à Lyon avec arrêt à Lille"
+    - "Paris Lyon avec une étape à Lille"
+    - "Paris vers Marseille en faisant escale à Lyon"
+    - "Paris puis Lille puis Lyon" (séquence)
+    """
+    normalized = normalize_text(sentence)
+    normalized = re.sub(r"\d+e?\s*arrondissement", "", normalized)
+    normalized = re.sub(r"\s+", " ", normalized).strip()
+
+    via_cities = []
+    seen = set()
+
+    def add_city(city: str) -> None:
+        if not city or len(city) < 2 or city in IGNORED_WORDS:
+            return
+        norm = normalize_commune_name(city)
+        if norm and norm not in seen:
+            if database.station_exists_for_city(norm):
+                seen.add(norm)
+                via_cities.append(norm)
+            else:
+                # Essayer avec la correction (Lillers -> Lille)
+                corrected = CITY_CORRECTIONS.get(norm, norm)
+                if database.station_exists_for_city(corrected) and corrected not in seen:
+                    seen.add(corrected)
+                    via_cities.append(corrected)
+
+    # Appliquer chaque pattern
+    for pattern in VIA_PATTERNS:
+        try:
+            for match in re.finditer(pattern, normalized):
+                for g in match.groups():
+                    if g:
+                        for part in re.split(r"\s+et\s+|\s*,\s*", g.strip()):
+                            part = part.strip()
+                            if part:
+                                add_city(part)
+        except re.error:
+            continue
+
+    # Pattern spécial: séquence "X puis Y puis Z" (départ, étape, étape, arrivée)
+    puis_pattern = r"(?:puis|et)\s+(?:la|le|les)?\s*([a-z]+(?:\s+[a-z]+){0,2})"
+    for match in re.finditer(puis_pattern, normalized):
+        city = match.group(1).strip()
+        add_city(city)
+
+    # Pattern "X - Y - Z" (tirets entre villes)
+    dash_pattern = r"\b([a-z]+(?:\s+[a-z]+){0,2})\s*-\s*([a-z]+(?:\s+[a-z]+){0,2})\s*-\s*([a-z]+(?:\s+[a-z]+){0,2})"
+    for match in re.finditer(dash_pattern, normalized):
+        for g in match.groups():
+            add_city(g)
+
+    # Dédupliquer en gardant l'ordre d'apparition
+    result = []
+    for c in via_cities:
+        if c not in result:
+            result.append(c)
+
+    return result
 
 
 def extract_commune(sentence: str):
@@ -239,7 +391,14 @@ def parse_trip_ai(sentence: str):
     """
     Parse un trajet avec CamemBERT (IA) pour l'extraction des villes.
     Utilise l'IA pour détecter les entités, puis les règles pour départ/arrivée.
+    Supporte de nombreux schémas pour les étapes (via, arrêt, escale, etc.).
+    Supporte "faire X, Y, Z" (liste de villes).
     """
+    # Schéma liste: "Je veux faire lille, Armentieres, dunkerque"
+    list_result = _parse_list_trip(sentence)
+    if list_result:
+        return list_result
+
     normalized_sentence = normalize_text(sentence)
     normalized_sentence = re.sub(r"\d+e?\s*arrondissement", "", normalized_sentence)
     normalized_sentence = re.sub(r"\s+", " ", normalized_sentence).strip()
@@ -248,10 +407,11 @@ def parse_trip_ai(sentence: str):
     communes = extract_commune_ai(sentence)
 
     if not communes:
-        return {"departure": None, "arrival": None}
+        return {"departure": None, "arrival": None, "via": []}
 
     departure = None
     arrival = None
+    via = _extract_via_cities(sentence)
 
     for c in communes:
         # Pattern départ : de/depuis suivi de la ville (article optionnel : la, le, les)
@@ -271,13 +431,22 @@ def parse_trip_ai(sentence: str):
     elif len(communes) == 1 and not arrival:
         arrival = communes[0]
 
+    # Exclure départ et arrivée des étapes
+    via = [v for v in via if v != departure and v != arrival]
+
     return {
         "departure": departure,
-        "arrival": arrival
+        "arrival": arrival,
+        "via": via
     }
 
 
 def parse_trip(sentence: str):
+    # Schéma liste: "Je veux faire lille, Armentieres, dunkerque"
+    list_result = _parse_list_trip(sentence)
+    if list_result:
+        return list_result
+
     normalized_sentence = normalize_text(sentence)
     normalized_sentence = re.sub(r"\d+e?\s*arrondissement", "", normalized_sentence)
     normalized_sentence = re.sub(r"\s+", " ", normalized_sentence).strip()
@@ -285,10 +454,11 @@ def parse_trip(sentence: str):
     communes = extract_commune(sentence)
 
     if not communes:
-        return {"departure": None, "arrival": None}
+        return {"departure": None, "arrival": None, "via": []}
 
     departure = None
     arrival = None
+    via = _extract_via_cities(sentence)
 
     for c in communes:
         # Pattern départ : de/depuis suivi de la ville (article optionnel : la, le, les)
@@ -308,10 +478,15 @@ def parse_trip(sentence: str):
     elif len(communes) == 1 and not arrival:
         arrival = communes[0]
 
+    # Exclure départ et arrivée des étapes
+    via = [v for v in via if v != departure and v != arrival]
+
     return {
         "departure": departure,
-        "arrival": arrival
+        "arrival": arrival,
+        "via": via
     }
+
 
 def parse_trip_with_stations(sentence, user_lat=None, user_lon=None):
     trip = parse_trip(sentence)

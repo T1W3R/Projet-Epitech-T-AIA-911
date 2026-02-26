@@ -80,6 +80,66 @@ function formatNavitiaTime(datetimeStr) {
 }
 
 /**
+ * Fusionne plusieurs résultats de trajets en un seul (pour trajets avec étapes).
+ */
+function mergeChainedJourneys(legResults, departureName, arrivalName) {
+  const mergedPath = [];
+  const mergedSegments = [];
+  const mergedJourneysOptions = [];
+
+  for (let i = 0; i < legResults.length; i++) {
+    const leg = legResults[i];
+    if (!leg || !leg.path || leg.path.length === 0) return null;
+
+    // Path: pour les legs suivants, sauter la 1ère station (jonction = dernière du leg précédent)
+    const startIdx = i > 0 ? 1 : 0;
+    for (let j = startIdx; j < leg.path.length; j++) {
+      const p = leg.path[j];
+      mergedPath.push(p);
+    }
+
+    // Segments
+    if (leg.segments) {
+      mergedSegments.push(...leg.segments);
+    }
+
+    // Options: on garde celles du premier leg (heure de départ)
+    if (i === 0 && leg.journeysOptions?.length) {
+      mergedJourneysOptions.push(...leg.journeysOptions.slice(0, 8));
+    }
+  }
+
+  // Durée totale = somme de tous les legs
+  const totalMins = legResults.reduce((s, l) => s + (l.total_duration || 0), 0);
+  const th = Math.floor(totalMins / 60);
+  const tm = totalMins % 60;
+  const totalDurationFormatted = `${String(th).padStart(2, "0")}:${String(
+    tm,
+  ).padStart(2, "0")}`;
+
+  // Mettre à jour duration_formatted dans les options (durée totale du trajet)
+  const finalOptions = mergedJourneysOptions.map((opt) => ({
+    ...opt,
+    duration_formatted: totalDurationFormatted,
+  }));
+
+  return {
+    success: true,
+    departure: mergedPath[0]?.station_name || departureName,
+    arrival: mergedPath[mergedPath.length - 1]?.station_name || arrivalName,
+    departure_station: mergedPath[0]?.station_name || departureName,
+    arrival_station:
+      mergedPath[mergedPath.length - 1]?.station_name || arrivalName,
+    total_duration: totalMins,
+    total_duration_formatted: totalDurationFormatted,
+    number_of_stops: mergedPath.length,
+    path: mergedPath,
+    segments: mergedSegments,
+    journeysOptions: finalOptions,
+  };
+}
+
+/**
  * Transforme la réponse Navitia/SNCF en format compatible avec JourneyMap.
  */
 function transformSncfJourneyToPath(sncfData, departureName, arrivalName) {
@@ -203,7 +263,8 @@ export async function findPathFromNaturalLanguage(
     throw new Error(`Erreur API: ${parseResponse.status}`);
   }
 
-  const { departure, arrival } = await parseResponse.json();
+  const parseData = await parseResponse.json();
+  const { departure, arrival, via = [] } = parseData;
 
   if (!departure || !arrival) {
     const errors = [
@@ -218,66 +279,89 @@ export async function findPathFromNaturalLanguage(
     };
   }
 
-  // 2. Rechercher les lieux via l'API SNCF
-  let fromId, toId;
+  // 2. Construire les legs (départ → étape1, étape1 → étape2, étape2 → arrivée)
+  const viaList = Array.isArray(via) ? via : [];
+  const waypoints = [departure, ...viaList, arrival];
+
+  // 3. Rechercher les IDs de tous les lieux
+  const placeIds = {};
   try {
-    fromId = await searchPlace(departure);
-    toId = await searchPlace(arrival);
+    for (const wp of waypoints) {
+      if (!placeIds[wp]) {
+        const id = await searchPlace(wp);
+        if (!id) {
+          return {
+            success: false,
+            error: `La gare « ${wp} » n'est pas reconnue dans notre réseau.`,
+            parsed: { departure, arrival, via: viaList },
+          };
+        }
+        placeIds[wp] = id;
+      }
+    }
   } catch (err) {
     return {
       success: false,
       error: `Erreur recherche SNCF: ${err.message}`,
-      parsed: { departure, arrival },
+      parsed: { departure, arrival, via: viaList },
     };
   }
 
-  if (!fromId || !toId) {
-    const errors = [
-      `La gare « ${departure} » ou « ${arrival} » n'est pas reconnue dans notre réseau.`,
-      `Je ne trouve pas ces gares dans notre base. Pouvez-vous vérifier l'orthographe de « ${departure} » et « ${arrival} » ?`,
-    ];
-    return {
-      success: false,
-      error: errors[Math.floor(Math.random() * errors.length)],
-      parsed: { departure, arrival },
-    };
-  }
-
-  // 3. Récupérer les trajets via l'API SNCF
   let datetime = null;
   if (date) {
     const d = date.replace(/-/g, "");
     datetime = `${d}T120000`;
   }
 
-  let sncfData;
-  try {
-    sncfData = await fetchSncfJourneys(fromId, toId, datetime);
-  } catch (err) {
-    return {
-      success: false,
-      error: `Erreur trajets SNCF: ${err.message}`,
-      parsed: { departure, arrival },
-    };
+  // 4. Requêtes SNCF en chaîne : dep→via1, via1→via2, ..., viaN→arr
+  const legResults = [];
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    const fromName = waypoints[i];
+    const toName = waypoints[i + 1];
+    const fromId = placeIds[fromName];
+    const toId = placeIds[toName];
+
+    try {
+      const sncfData = await fetchSncfJourneys(fromId, toId, datetime);
+      const legResult = transformSncfJourneyToPath(sncfData, fromName, toName);
+      if (!legResult) {
+        return {
+          success: false,
+          error: `Aucun trajet entre « ${fromName} » et « ${toName} ».`,
+          parsed: { departure, arrival, via: viaList },
+        };
+      }
+      legResults.push(legResult);
+    } catch (err) {
+      return {
+        success: false,
+        error: `Erreur trajet ${fromName} → ${toName}: ${err.message}`,
+        parsed: { departure, arrival, via: viaList },
+      };
+    }
   }
 
-  const result = transformSncfJourneyToPath(sncfData, departure, arrival);
-  if (!result) {
-    const errors = [
-      "Aucune correspondance n'est disponible entre ces gares.",
-      "Je ne trouve aucun trajet pour cette relation.",
-    ];
-    return {
-      success: false,
-      error: errors[Math.floor(Math.random() * errors.length)],
-      parsed: { departure, arrival },
-    };
+  // 5. Fusionner les résultats ou utiliser le seul leg
+  let result;
+  if (legResults.length === 1) {
+    result = legResults[0];
+  } else {
+    result = mergeChainedJourneys(legResults, departure, arrival);
+    if (!result) {
+      return {
+        success: false,
+        error: "Impossible de fusionner les trajets.",
+        parsed: { departure, arrival, via: viaList },
+      };
+    }
   }
 
   result.parsed_sentence = {
     departure_extracted: departure,
     arrival_extracted: arrival,
+    via: Array.isArray(via) ? via : [],
   };
+  result.via = Array.isArray(via) ? via : [];
 
   return result;
 }

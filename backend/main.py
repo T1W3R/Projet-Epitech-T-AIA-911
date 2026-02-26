@@ -1,5 +1,5 @@
 from fastapi import FastAPI, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List
 import random
 from backend.nlp.parser import (
@@ -29,6 +29,7 @@ class TripRequest(BaseModel):
 class TripResponse(BaseModel):
     departure: Optional[str] = None
     arrival: Optional[str] = None
+    via: List[str] = Field(default_factory=list)
 
 
 class StationTripResponse(BaseModel):
