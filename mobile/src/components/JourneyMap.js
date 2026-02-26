@@ -143,7 +143,7 @@ export default function JourneyMap({
                 )}
               </View>
             ))}
-            {!hasSteps && (
+            {!(via && via.length > 0) && (
               <TouchableOpacity
                 style={styles.buyButton}
                 onPress={() =>
@@ -274,7 +274,7 @@ export default function JourneyMap({
               )}
             </View>
           ))}
-          {!hasSteps && (
+          {!(via && via.length > 0) && (
             <TouchableOpacity
               style={styles.buyButton}
               onPress={() =>
