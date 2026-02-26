@@ -208,6 +208,7 @@ def api_analyze_csv_text(request: CsvContentRequest):
     """
     📄 Analyse le contenu CSV envoyé en JSON.
     Alternative à /analyze_csv pour éviter les problèmes FormData sur React Native.
+    Utilise parse_trip (règles) pour cohérence avec /parse_trip et l'app mobile.
     """
     text = request.content or ""
     reader = csv.reader(io.StringIO(text))
@@ -219,7 +220,7 @@ def api_analyze_csv_text(request: CsvContentRequest):
             results.append({"line": row_num, "phrase": "", "output": "Invalide"})
             continue
 
-        trip = parse_trip_ai(phrase)
+        trip = parse_trip(phrase)
         departure = trip.get("departure")
         arrival = trip.get("arrival")
         via = trip.get("via") or []

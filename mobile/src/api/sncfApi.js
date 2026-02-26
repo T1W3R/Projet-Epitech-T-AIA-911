@@ -32,6 +32,7 @@ function placeMatchesQuery(place, query) {
  * Recherche un lieu (gare) via l'API SNCF.
  * Retourne l'ID du premier stop_area trouvé.
  * Préfère les correspondances exactes (ex: Lille vs Lillers).
+ * Évite Lyon → Paris Gare de Lyon (préfère Lyon Part-Dieu).
  */
 async function searchPlace(query) {
   const res = await sncfFetch(`/coverage/${SNCF_COVERAGE}/places`, {
@@ -47,9 +48,31 @@ async function searchPlace(query) {
     ...places.filter((p) => p.embedded_type === "administrative_region"),
   ];
 
-  // Préférer le lieu qui matche le terme recherché comme mot entier (Lille vs Lillers)
-  const exactMatch = candidates.find((p) => placeMatchesQuery(p, query));
-  const stopArea = exactMatch || candidates[0] || places[0];
+  // Disambiguation: "lyon" seul = ville de Lyon, pas Paris Gare de Lyon
+  const qNorm = (query || "").toLowerCase().trim();
+  const excludeParisGareDeLyon =
+    qNorm === "lyon"
+      ? (p) => {
+          const n = (p.name || p.label || "").toLowerCase();
+          return n.includes("paris") && n.includes("lyon");
+        }
+      : () => false;
+
+  const filtered = candidates.filter((p) => !excludeParisGareDeLyon(p));
+  const toSearch = filtered.length ? filtered : candidates;
+
+  // Préférer Lyon Part-Dieu quand on cherche "lyon"
+  const lyonPartDieu =
+    qNorm === "lyon"
+      ? toSearch.find((p) => {
+          const n = (p.name || p.label || "").toLowerCase();
+          return n.includes("part-dieu") && n.includes("lyon");
+        })
+      : null;
+
+  // Sinon préférer le lieu qui matche le terme comme mot entier
+  const exactMatch = toSearch.find((p) => placeMatchesQuery(p, query));
+  const stopArea = lyonPartDieu || exactMatch || toSearch[0] || candidates[0] || places[0];
 
   if (!stopArea) return null;
   return stopArea.id;

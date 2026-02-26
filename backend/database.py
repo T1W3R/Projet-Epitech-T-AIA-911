@@ -99,12 +99,14 @@ def _city_matches_station(city: str, stop_name: str) -> bool:
     return bool(re.search(pattern, stop_name, re.IGNORECASE))
 
 
-# Alias: "gare de lyon" = Paris Gare de Lyon (la gare parisienne), "ville de lyon" = Lyon
+# Alias: "gare de lyon" = Paris Gare de Lyon (la gare parisienne), "lyon" seul = Lyon (ville)
+# Important: "lyon" seul (ex: "à Lyon") = Lyon ville. "gare de lyon" = Paris.
 STATION_ALIASES = {
     "gare de lyon": "Paris Gare de Lyon",
     "gare lyon": "Paris Gare de Lyon",
     "ville de lyon": "Lyon Part-Dieu",
     "lyon ville": "Lyon Part-Dieu",
+    "lyon": "Lyon Part-Dieu",  # Lyon seul = ville de Lyon (évite confusion avec Paris Gare de Lyon)
 }
 
 # Villes avec plusieurs gares : préférer la gare principale (nom partiel à chercher)

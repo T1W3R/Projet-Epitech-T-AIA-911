@@ -67,6 +67,23 @@ CITY_PHRASE_ALIASES = {
 # Mots à ignorer même s'ils existent comme communes
 IGNORED_WORDS = {"vers", "pour", "a", "de", "du", "des", "la", "le", "les", "en", "au", "aux"}
 
+# Noms de personnes / faux positifs (ex: Victor Hugo détecté comme lieu)
+EXCLUDED_FROM_CITIES = {"victor", "hugo", "victor hugo"}
+
+# Patterns indiquant une phrase NON-trajet (question distance, réciter, météo, etc.)
+NON_TRAVEL_PATTERNS = [
+    r"recite|reciter|recitez|poesie|poeme",
+    r"quelle\s+est\s+la\s+distance|distance\s+entre|combien\s+de\s+km|combien\s+de\s+kilometres",
+    r"meteo|temps\s+qu['\u2019]il\s+fait|quel\s+temps\s+fait",
+    r"reserver\s+une?\s+chambre|chambre\s+d['\u2019]hotel|hotel\s+a\s",
+    r"capitale\s+de|quelle\s+est\s+la\s+capitale",
+    r"meilleur\s+film|liste.*film|films\s+de\s+science",
+    r"cuire\s+des\s+pates|comment\s+on\s+fait\s+pour",
+    r"ranger\s+ma\s+chambre|m['\u2019]aider\s+a\s+ranger",
+    r"meilleur\s+restaurant|restaurant\s+italien",
+    r"comment\s+fonctionne|systeme\s+de\s+reservation",
+]
+
 # Schémas de phrases pour détecter les étapes intermédiaires (via, arrêts, etc.)
 # Capture 1 à 3 mots pour les noms composés (ex: aix en provence, gare de lyon)
 _CITY = r"(?:la|le|les)?\s*([a-z]+(?:\s+[a-z]+){0,2})"
@@ -123,6 +140,20 @@ MAJOR_CITIES = {
 }
 
 
+def _is_travel_request(sentence: str) -> bool:
+    """
+    Retourne False si la phrase n'est clairement pas une demande de trajet.
+    Ex: "Récite une poésie", "Quelle est la distance entre X et Y", etc.
+    """
+    if not sentence or len(sentence.strip()) < 5:
+        return True  # Laisser le parser gérer les phrases trop courtes
+    normalized = normalize_text(sentence)
+    for pattern in NON_TRAVEL_PATTERNS:
+        if re.search(pattern, normalized):
+            return False
+    return True
+
+
 def normalize_text(text: str) -> str:
     """Normalise un texte (minuscules, sans accents)"""
     if not text:
@@ -175,6 +206,60 @@ def _extract_phrase_aliases(sentence: str) -> list:
             elif database.station_exists_for_city(phrase):
                 found.append(phrase)
     return found
+
+
+def _parse_depart_arrivee_explicit(sentence: str):
+    """
+    Détecte "départ X, arrivée Y" ou "depart X, arrivee Y".
+    Ex: "Trajet prévu : départ Montpellier, arrivée Perpignan."
+    """
+    normalized = normalize_text(sentence)
+    normalized = re.sub(r"\d+e?\s*arrondissement", "", normalized)
+    normalized = re.sub(r"\s+", " ", normalized).strip()
+
+    # Pattern: départ X, arrivée Y (ou arrivee sans accent)
+    m = re.search(
+        r"depart\s+([a-z]+(?:\s+[a-z]+){0,2})\s*[,;]\s*arrivee\s+([a-z]+(?:\s+[a-z]+){0,2})",
+        normalized,
+    )
+    if m:
+        dep_city = normalize_commune_name(m.group(1))
+        arr_city = normalize_commune_name(m.group(2))
+        if dep_city and arr_city:
+            if database.station_exists_for_city(dep_city) and database.station_exists_for_city(arr_city):
+                return {"departure": dep_city, "arrival": arr_city, "via": []}
+            dep_corr = CITY_CORRECTIONS.get(dep_city, dep_city)
+            arr_corr = CITY_CORRECTIONS.get(arr_city, arr_city)
+            if database.station_exists_for_city(dep_corr) and database.station_exists_for_city(arr_corr):
+                return {"departure": dep_corr, "arrival": arr_corr, "via": []}
+    return None
+
+
+def _parse_aller_de_a(sentence: str):
+    """
+    Détecte "aller de X à Y" ou "souhaite aller de X à Y".
+    Ex: "Je souhaite aller de Paris à Lyon demain matin."
+    """
+    normalized = normalize_text(sentence)
+    normalized = re.sub(r"\d+e?\s*arrondissement", "", normalized)
+    normalized = re.sub(r"\s+", " ", normalized).strip()
+
+    # Pattern: aller de X à Y (à normalisé en "a")
+    m = re.search(
+        r"(?:aller|partir|rejoindre)\s+de\s+([a-z]+(?:\s+[a-z]+){0,2})\s+a\s+([a-z]+(?:\s+[a-z]+){0,2})",
+        normalized,
+    )
+    if m:
+        dep_city = normalize_commune_name(m.group(1))
+        arr_city = normalize_commune_name(m.group(2))
+        if dep_city and arr_city:
+            if database.station_exists_for_city(dep_city) and database.station_exists_for_city(arr_city):
+                return {"departure": dep_city, "arrival": arr_city, "via": []}
+            dep_corr = CITY_CORRECTIONS.get(dep_city, dep_city)
+            arr_corr = CITY_CORRECTIONS.get(arr_city, arr_city)
+            if database.station_exists_for_city(dep_corr) and database.station_exists_for_city(arr_corr):
+                return {"departure": dep_corr, "arrival": arr_corr, "via": []}
+    return None
 
 
 def _parse_list_trip(sentence: str):
@@ -248,6 +333,9 @@ def _extract_cities_from_prepositions(sentence: str) -> list:
             continue
         if candidate in found:
             continue
+        cand_norm = normalize_commune_name(candidate)
+        if cand_norm in EXCLUDED_FROM_CITIES:
+            continue  # Victor Hugo, etc.
         if has_gare_de_lyon and candidate == "lyon":
             continue  # "gare de lyon" = Paris, pas Lyon
         if database.station_exists_for_city(candidate):
@@ -334,6 +422,8 @@ def extract_commune(sentence: str):
 
     # 1. Chercher les grandes villes connues (fallback rapide)
     for city in MAJOR_CITIES:
+        if city in EXCLUDED_FROM_CITIES:
+            continue
         pattern = rf"(?<!\w){re.escape(city)}(?!\w)"
         if re.search(pattern, normalized_sentence):
             found.append(city)
@@ -394,6 +484,20 @@ def parse_trip_ai(sentence: str):
     Supporte de nombreux schémas pour les étapes (via, arrêt, escale, etc.).
     Supporte "faire X, Y, Z" (liste de villes).
     """
+    # Phrases non-trajet (distance, réciter, météo, etc.)
+    if not _is_travel_request(sentence):
+        return {"departure": None, "arrival": None, "via": []}
+
+    # Schéma explicite: "départ X, arrivée Y"
+    explicit_result = _parse_depart_arrivee_explicit(sentence)
+    if explicit_result:
+        return explicit_result
+
+    # Schéma "aller de X à Y"
+    aller_result = _parse_aller_de_a(sentence)
+    if aller_result:
+        return aller_result
+
     # Schéma liste: "Je veux faire lille, Armentieres, dunkerque"
     list_result = _parse_list_trip(sentence)
     if list_result:
@@ -442,6 +546,10 @@ def parse_trip_ai(sentence: str):
 
 
 def parse_trip(sentence: str):
+    # Phrases non-trajet (distance, réciter, météo, etc.)
+    if not _is_travel_request(sentence):
+        return {"departure": None, "arrival": None, "via": []}
+
     # Schéma liste: "Je veux faire lille, Armentieres, dunkerque"
     list_result = _parse_list_trip(sentence)
     if list_result:
