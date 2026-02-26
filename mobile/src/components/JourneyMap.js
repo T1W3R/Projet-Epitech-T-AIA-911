@@ -209,7 +209,7 @@ export default function JourneyMap({
         const isLast = index === path.length - 1;
         return (
           <Marker
-            key={station.station_id || index}
+            key={`${station.station_id || "station"}-${index}`}
             coordinate={{
               latitude: parseFloat(station.lat),
               longitude: parseFloat(station.lon),
