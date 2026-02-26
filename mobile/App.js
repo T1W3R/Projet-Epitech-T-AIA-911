@@ -15,6 +15,7 @@ import {
 import { StatusBar } from "expo-status-bar";
 import ChatMessage from "./src/components/ChatMessage";
 import JourneyMap from "./src/components/JourneyMap";
+import CsvAnalyzer from "./src/components/CsvAnalyzer";
 import { findPathFromNaturalLanguage } from "./src/api/sncfApi";
 
 const INITIAL_MESSAGE = {
@@ -29,6 +30,7 @@ export default function App() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [isAtBottom, setIsAtBottom] = useState(true);
+  const [csvModalVisible, setCsvModalVisible] = useState(false);
   const flatListRef = useRef(null);
 
   const SCROLL_BOTTOM_THRESHOLD = 80;
@@ -153,7 +155,18 @@ export default function App() {
       <StatusBar style="light" backgroundColor="#0c131f" />
       <View style={styles.header}>
         <Image source={require("./assets/sncf.png")} style={styles.logo} />
+        <TouchableOpacity
+          style={styles.csvButton}
+          onPress={() => setCsvModalVisible(true)}
+        >
+          <Text style={styles.csvButtonText}>📄 CSV</Text>
+        </TouchableOpacity>
       </View>
+
+      <CsvAnalyzer
+        visible={csvModalVisible}
+        onClose={() => setCsvModalVisible(false)}
+      />
 
       <FlatList
         ref={flatListRef}
@@ -276,6 +289,17 @@ const styles = StyleSheet.create({
     paddingTop: 20,
     width: 100,
     resizeMode: "contain",
+  },
+  csvButton: {
+    backgroundColor: "rgba(255,255,255,0.2)",
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+  },
+  csvButtonText: {
+    color: "#8de8fe",
+    fontSize: 14,
+    fontWeight: "600",
   },
   scrollToBottomButton: {
     position: "absolute",

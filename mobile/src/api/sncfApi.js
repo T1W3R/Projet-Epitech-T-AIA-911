@@ -253,7 +253,7 @@ export async function findPathFromNaturalLanguage(
   if (userLat != null) parseBody.user_lat = userLat;
   if (userLon != null) parseBody.user_lon = userLon;
 
-  const parseResponse = await fetch(`http://10.17.71.217:8000/parse_trip`, {
+  const parseResponse = await fetch(`${API_BASE_URL}/parse_trip`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(parseBody),

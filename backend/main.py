@@ -1,4 +1,7 @@
-from fastapi import FastAPI, Query
+import csv
+import io
+from fastapi import FastAPI, Query, UploadFile, File
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from typing import Optional, List
 import random
@@ -17,6 +20,14 @@ app = FastAPI(
     title="SNCF NLP API",
     description="API de traitement du langage naturel pour les trajets SNCF avec CamemBERT",
     version="1.0.0"
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
@@ -122,6 +133,100 @@ def api_extract_cities_ai(sentence: str = Query(..., description="Phrase à anal
     """
     cities = extract_commune_ai(sentence)
     return {"cities": cities, "method": "camembert-ner"}
+
+
+# ========== ENDPOINT ANALYSE CSV ==========
+
+def _format_csv_result(departure: Optional[str], arrival: Optional[str], via: List[str]) -> str:
+    """
+    Formate le résultat selon les 3 types de sortie :
+    1. {depart} - {arrivée}
+    2. {depart} - {etapes} - {arrivée}
+    3. Invalide
+    """
+    if not departure or not arrival:
+        return "Invalide"
+    if not via:
+        return f"{departure} - {arrival}"
+    etapes = " - ".join(via)
+    return f"{departure} - {etapes} - {arrival}"
+
+
+@app.post("/analyze_csv")
+async def api_analyze_csv(file: UploadFile = File(..., description="Fichier CSV contenant une phrase par ligne")):
+    """
+    📄 Analyse un fichier CSV contenant plusieurs phrases (une par ligne).
+    Chaque phrase est parsée et retourne :
+    - {depart} - {arrivée} (trajet simple)
+    - {depart} - {etapes} - {arrivée} (trajet avec étapes)
+    - Invalide (phrase non reconnue)
+    """
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        return {"error": "Fichier CSV requis", "results": []}
+
+    content = await file.read()
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        try:
+            text = content.decode("latin-1")
+        except UnicodeDecodeError:
+            return {"error": "Encodage du fichier non supporté (UTF-8 ou Latin-1 requis)", "results": []}
+
+    reader = csv.reader(io.StringIO(text))
+    results = []
+
+    for row_num, row in enumerate(reader, start=1):
+        # Une phrase par ligne (première colonne du CSV)
+        phrase = (row[0] if row else "").strip()
+        if not phrase:
+            results.append({"line": row_num, "phrase": "", "output": "Invalide"})
+            continue
+
+        trip = parse_trip_ai(phrase)
+        departure = trip.get("departure")
+        arrival = trip.get("arrival")
+        via = trip.get("via") or []
+
+        output = _format_csv_result(departure, arrival, via)
+        results.append({
+            "line": row_num,
+            "phrase": phrase,
+            "output": output,
+        })
+
+    return {"results": results, "total": len(results)}
+
+
+class CsvContentRequest(BaseModel):
+    """Contenu CSV envoyé en JSON (évite FormData problématique sur Android)"""
+    content: str
+
+
+@app.post("/analyze_csv_text")
+def api_analyze_csv_text(request: CsvContentRequest):
+    """
+    📄 Analyse le contenu CSV envoyé en JSON.
+    Alternative à /analyze_csv pour éviter les problèmes FormData sur React Native.
+    """
+    text = request.content or ""
+    reader = csv.reader(io.StringIO(text))
+    results = []
+
+    for row_num, row in enumerate(reader, start=1):
+        phrase = (row[0] if row else "").strip()
+        if not phrase:
+            results.append({"line": row_num, "phrase": "", "output": "Invalide"})
+            continue
+
+        trip = parse_trip_ai(phrase)
+        departure = trip.get("departure")
+        arrival = trip.get("arrival")
+        via = trip.get("via") or []
+        output = _format_csv_result(departure, arrival, via)
+        results.append({"line": row_num, "phrase": phrase, "output": output})
+
+    return {"results": results, "total": len(results)}
 
 
 # ========== ENDPOINTS TRAJETS (style Waze) ==========

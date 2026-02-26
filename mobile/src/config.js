@@ -1,25 +1,14 @@
 /**
  * Configuration de l'API backend.
  *
- * - Émulateur Android : 10.0.2.2 = localhost du PC
- * - Simulateur iOS : 127.0.0.1 ou localhost
- * - Appareil physique : IP de ton PC sur le WiFi (ipconfig → IPv4)
+ * - Émulateur Android : mettre BACKEND_IP = "10.0.2.2"
+ * - Simulateur iOS : mettre BACKEND_IP = "127.0.0.1"
+ * - Appareil physique / Web : IP du PC (ipconfig → IPv4, même WiFi)
  */
-import { Platform } from "react-native";
-
-// À MODIFIER : IP de ton PC pour appareil physique (même WiFi que le téléphone)
+// À MODIFIER selon votre setup (émulateur: 10.0.2.2 | simulateur iOS: 127.0.0.1 | physique: IP du PC)
 const BACKEND_IP = "10.17.71.217";
 
 const getApiBaseUrl = () => {
-  if (__DEV__) {
-    if (Platform.OS === "android") {
-      return `http://10.0.2.2:8000`; // Émulateur Android : 10.0.2.2 = host
-    }
-    if (Platform.OS === "ios") {
-      return "http://127.0.0.1:8000"; // Simulateur iOS
-    }
-    return `http://${BACKEND_IP}:8000`; // Web ou appareil physique
-  }
   return `http://${BACKEND_IP}:8000`;
 };
 
